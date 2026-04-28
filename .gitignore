@@ -1,0 +1,7 @@
+node_modules/
+.npm-cache/
+frontend/dist/
+runs/*
+!runs/.gitkeep
+__pycache__/
+*.pyc

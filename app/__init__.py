@@ -1,0 +1,1 @@
+﻿"""Badminton analysis application package."""

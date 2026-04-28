@@ -1,0 +1,327 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>羽毛球智能分析平台</title>
+    <link rel="stylesheet" href="/assets/app.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div class="ambient ambient-a"></div>
+      <div class="ambient ambient-b"></div>
+      <header class="hero shell">
+        <div class="hero-copy panel">
+          <p class="eyebrow">Badminton Intelligence Platform</p>
+          <h1>上传训练视频，自动生成姿态、动作诊断与纠正建议。</h1>
+          <p class="hero-text">
+            平台会串起视频标准化、姿态估计、MotionAGFormer 3D 重建、羽毛球动作识别、规则纠正骨架和教练问答，输出可直接复盘的训练结果。
+          </p>
+          <div class="hero-tags">
+            <span>MotionAGFormer</span>
+            <span>逐帧查看</span>
+            <span>动作模板偏差</span>
+            <span>教练问答</span>
+          </div>
+        </div>
+        <section class="upload-card panel">
+          <div class="upload-head">
+            <p class="card-kicker">任务入口</p>
+            <h2>提交分析</h2>
+          </div>
+          <label class="dropzone" :class="{filled: selectedFile}">
+            <input type="file" accept=".mp4,.mov,.m4v" @change="handleFileChange" />
+            <span class="dropzone-title">{{ selectedFile ? selectedFile.name : '选择本地训练视频' }}</span>
+            <span class="dropzone-subtitle">支持 mp4 / mov，建议包含完整准备、击球、还原三段。</span>
+          </label>
+          <div class="upload-meta" v-if="selectedFile">
+            <span>{{ formatFileSize(selectedFile.size) }}</span>
+            <span>{{ selectedFile.type || 'video/*' }}</span>
+          </div>
+          <div class="upload-progress" v-if="uploading">
+            <div class="bar-track"><div class="bar-fill" :style="{width: uploadProgress + '%'}"></div></div>
+            <span>上传进度 {{ uploadProgress }}%</span>
+          </div>
+          <div class="actions-row">
+            <button class="primary-btn" @click="submitAnalysis" :disabled="!selectedFile || uploading || taskRunning">提交分析</button>
+            <button class="ghost-btn" @click="resetTask" :disabled="uploading">重置</button>
+          </div>
+          <p class="inline-error" v-if="errorMessage">{{ errorMessage }}</p>
+        </section>
+      </header>
+
+      <main class="shell stack">
+        <section class="status-grid" v-if="task">
+          <article class="panel stage-panel">
+            <div class="panel-head">
+              <div>
+                <p class="card-kicker">处理流程</p>
+                <h3>{{ stageTitle }}</h3>
+              </div>
+              <span class="status-pill" :class="task.status">{{ stageStatusText }}</span>
+            </div>
+            <p class="stage-message">{{ task.message }}</p>
+            <div class="bar-track large"><div class="bar-fill" :style="{width: Math.round((task.progress || 0) * 100) + '%'}"></div></div>
+            <div class="stage-list">
+              <div v-for="item in stageItems" :key="item.key" class="stage-item" :class="item.state">
+                <span>{{ item.label }}</span>
+                <small>{{ item.stateText }}</small>
+              </div>
+            </div>
+          </article>
+          <article class="panel summary-panel" v-if="hasResult">
+            <div class="panel-head">
+              <div>
+                <p class="card-kicker">分析概览</p>
+                <h3>{{ result.analysis.overview.summary }}</h3>
+              </div>
+            </div>
+            <div class="summary-badges">
+              <span>{{ result.analysis.overview.dominantSide }}</span>
+              <span>{{ result.analysis.overview.poseMode }}</span>
+              <span>{{ result.metadata.frameCount }} 帧</span>
+              <span>{{ result.metadata.fps }} FPS</span>
+            </div>
+            <div class="finding-list">
+              <span v-for="finding in result.analysis.overview.topFindings" :key="finding">{{ finding }}</span>
+            </div>
+          </article>
+        </section>
+
+        <sync-compare-player
+          v-if="hasResult"
+          :result="result"
+          :frame="currentFrame"
+          :compare-modes="compareModes"
+          :compare-rate-options="compareRateOptions"
+          @frame-change="handleSyncFrameChange">
+        </sync-compare-player>
+
+        <section v-if="hasResult" class="panel section-panel deferred-section">
+          <div class="panel-head">
+            <div>
+              <p class="card-kicker">Media Library</p>
+              <h3>结果视频集合</h3>
+            </div>
+            <button class="ghost-btn section-toggle" @click="toggleSection('videos')">{{ sectionExpanded.videos ? '收起' : '展开' }}</button>
+          </div>
+          <p class="section-note">默认不挂载视频播放器，避免任务完成后一次性拉起全部解码与元数据加载。</p>
+          <div v-if="sectionMounted.videos" v-show="sectionExpanded.videos" class="section-body deferred-content">
+            <div class="videos-grid">
+              <article class="panel media-panel" v-for="video in videoCards" :key="video.key">
+                <div class="panel-head compact">
+                  <div>
+                    <p class="card-kicker">{{ video.kicker }}</p>
+                    <h3>{{ video.title }}</h3>
+                  </div>
+                </div>
+                <video v-if="!videoErrorMap[video.key]" class="media-player" :src="video.src" controls preload="metadata" @error="handleVideoError(video.key)"></video>
+                <div v-else class="media-fallback">
+                  <p>当前浏览器无法直接解码这个视频，请优先使用上方逐帧同步播放器，或单独打开原文件查看。</p>
+                  <a class="media-link" :href="video.src" target="_blank" rel="noreferrer">打开原文件</a>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="hasResult" class="frame-layout deferred-section">
+          <article class="panel frame-panel">
+            <div class="panel-head">
+              <div>
+                <p class="card-kicker">Frame Studio</p>
+                <h3>逐帧查看与关键帧标注</h3>
+              </div>
+              <div class="mode-switch">
+                <button v-for="mode in frameModes" :key="mode.key" @click="frameMode = mode.key" :class="{active: frameMode === mode.key}">{{ mode.label }}</button>
+              </div>
+            </div>
+            <div class="frame-canvas-wrap">
+              <img class="frame-canvas" :src="currentFrameSrc" alt="frame" loading="eager" decoding="async" fetchpriority="high" />
+            </div>
+            <div class="slider-wrap">
+              <input type="range" min="0" :max="maxFrameIndex" v-model.number="currentFrame" />
+              <div class="slider-meta">
+                <span>Frame {{ paddedFrame }}</span>
+                <span>{{ currentTimeText }}</span>
+              </div>
+            </div>
+            <div class="timeline-panel">
+              <div class="timeline-head">
+                <div>
+                  <p class="card-kicker">Segment Timeline</p>
+                  <h4>多片段时间轴</h4>
+                </div>
+                <span class="timeline-current">{{ currentSegment ? `${currentSegment.label} · ${currentSegment.startTime}s - ${currentSegment.endTime}s` : '当前帧未命中动作片段' }}</span>
+              </div>
+              <div class="timeline-track" @click="jumpToTimelinePosition">
+                <div class="timeline-base"></div>
+                <div
+                  class="timeline-segment"
+                  v-for="segment in timelineSegments"
+                  :key="segment.id"
+                  :class="{active: selectedSegmentId === segment.id, current: currentSegment && currentSegment.id === segment.id}"
+                  :style="segmentStyle(segment)"
+                  @click.stop="selectSegment(segment.id)">
+                  <span>{{ segment.label }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="timeline-keyframe"
+                  v-for="marker in timelineMarkers"
+                  :key="marker.id"
+                  :style="keyFrameStyle(marker)"
+                  @click.stop="jumpToFrame(marker.frameIndex)"
+                  :title="`${marker.segmentLabel} · ${marker.label} · F${marker.frameIndex}`">
+                </button>
+                <div class="timeline-playhead" :style="playheadStyle"></div>
+              </div>
+              <div class="timeline-scale">
+                <span>0s</span>
+                <span>{{ middleTimeText }}</span>
+                <span>{{ totalTimeText }}</span>
+              </div>
+              <div class="timeline-list">
+                <button
+                  type="button"
+                  class="timeline-list-item"
+                  v-for="segment in timelineSegments"
+                  :key="`${segment.id}-list`"
+                  :class="{active: selectedSegmentId === segment.id}"
+                  @click="selectSegment(segment.id)">
+                  <strong>{{ segment.label }}</strong>
+                  <span>{{ segment.startTime }}s - {{ segment.endTime }}s</span>
+                  <small>{{ segment.confidenceText }}</small>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <aside class="panel keyframe-panel">
+            <div class="panel-head compact">
+              <div>
+                <p class="card-kicker">关键片段</p>
+                <h3>动作标签与偏差</h3>
+              </div>
+            </div>
+            <div class="segment-tabs">
+              <button v-for="segment in segments" :key="segment.id" @click="selectSegment(segment.id)" :class="{active: selectedSegmentId === segment.id}">
+                {{ segment.label }}
+              </button>
+            </div>
+            <div class="segment-card" v-if="selectedSegment">
+              <div class="segment-meta">
+                <strong>{{ selectedSegment.label }}</strong>
+                <span>{{ selectedSegment.confidenceText }}</span>
+              </div>
+              <p class="segment-range">{{ selectedSegment.startTime }}s - {{ selectedSegment.endTime }}s</p>
+              <div class="metric-grid">
+                <div class="metric-chip" v-for="metric in selectedSegment.metrics" :key="metric.label" :class="metric.status">
+                  <span>{{ metric.label }}</span>
+                  <strong>{{ metric.value }}</strong>
+                </div>
+              </div>
+              <div class="keyframe-list">
+                <button class="keyframe-item" v-for="frame in selectedSegment.keyFrames" :key="frame.label" @click="jumpToFrame(frame.frameIndex)">
+                  <img :src="frame.imageUrl" alt="key frame" loading="lazy" decoding="async" />
+                  <div>
+                    <strong>{{ frame.label }}</strong>
+                    <p>F{{ frame.frameIndex }} · {{ frame.note }}</p>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </aside>
+        </section>
+
+        <section v-if="hasResult" class="panel section-panel deferred-section">
+          <div class="panel-head">
+            <div>
+              <p class="card-kicker">Analysis</p>
+              <h3>动作偏差与风险说明</h3>
+            </div>
+            <button class="ghost-btn section-toggle" @click="toggleSection('analysis')">{{ sectionExpanded.analysis ? '收起' : '展开' }}</button>
+          </div>
+          <p class="section-note">分析卡片默认延后挂载，先保住结果首屏与逐帧工作台的加载速度。</p>
+          <div v-if="sectionMounted.analysis" v-show="sectionExpanded.analysis" class="section-body deferred-content">
+            <div class="analysis-grid">
+              <article class="panel" v-for="segment in segments" :key="segment.id">
+                <div class="panel-head compact">
+                  <div>
+                    <p class="card-kicker">{{ segment.label }}</p>
+                    <h3>{{ segment.startTime }}s - {{ segment.endTime }}s</h3>
+                  </div>
+                  <span class="status-pill completed">{{ segment.confidenceText }}</span>
+                </div>
+                <div class="analysis-columns">
+                  <div>
+                    <h4>偏差点</h4>
+                    <ul class="issue-list">
+                      <li v-for="item in segment.deviations" :key="item.title">
+                        <strong>{{ item.title }}</strong>
+                        <span>{{ item.detail }}</span>
+                      </li>
+                    </ul>
+                  </div>
+                  <div>
+                    <h4>风险提示</h4>
+                    <ul class="issue-list compact-list">
+                      <li v-for="risk in segment.risks" :key="risk">{{ risk }}</li>
+                    </ul>
+                    <h4>纠正建议</h4>
+                    <ol class="tip-list">
+                      <li v-for="tip in segment.suggestions" :key="tip">{{ tip }}</li>
+                    </ol>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="hasResult" class="panel section-panel deferred-section">
+          <div class="panel-head">
+            <div>
+              <p class="card-kicker">Coach Chat</p>
+              <h3>围绕本次分析结果继续追问</h3>
+            </div>
+            <button class="ghost-btn section-toggle" @click="toggleSection('chat')">{{ sectionExpanded.chat ? '收起' : '展开' }}</button>
+          </div>
+          <p class="section-note">聊天区也改成按需挂载，避免在结果页首屏同时初始化消息区和输入控件。</p>
+          <div v-if="sectionMounted.chat" v-show="sectionExpanded.chat" class="section-body deferred-content">
+            <section class="chat-layout panel">
+              <div class="panel-head">
+                <div>
+                  <p class="card-kicker">Coach Chat</p>
+                  <h3>围绕本次分析结果继续追问</h3>
+                </div>
+                <span class="chat-source">{{ chatSourceLabel }}</span>
+              </div>
+              <p class="coach-guided-note" v-if="lastChatError">AI coach unavailable, using local fallback: {{ lastChatError }}</p>
+              <div class="chat-window">
+                <article class="chat-message" v-for="(message, index) in chatMessages" :key="index" :class="message.role">
+                  <strong>{{ message.role === 'user' ? '你' : '教练' }}</strong>
+                  <p>{{ message.content }}</p>
+                </article>
+              </div>
+              <div class="chat-controls">
+                <select v-model="selectedSegmentId">
+                  <option v-for="segment in segments" :key="segment.id" :value="segment.id">{{ segment.label }} · {{ segment.startTime }}s</option>
+                </select>
+                <textarea v-model="chatInput" rows="3" placeholder="例如：为什么判定是杀球？我应该怎么改步伐？"></textarea>
+                <div class="actions-row end">
+                  <button class="primary-btn" @click="sendChat" :disabled="chatSending || !chatInput.trim()">发送问题</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="/vendor/vue.global.prod.js"></script>
+    <script src="/assets/app.js"></script>
+      <script src="/benchmarks/autobench.js"></script>
+  </body>
+</html>
+
+

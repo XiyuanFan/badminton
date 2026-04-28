@@ -1,0 +1,42 @@
+{
+  "name": "badminton",
+  "private": true,
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite --config frontend/vite.config.ts",
+    "build": "vite build --config frontend/vite.config.ts",
+    "preview": "vite preview --config frontend/vite.config.ts",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
+    "typecheck": "vue-tsc -p frontend/tsconfig.json --noEmit",
+    "lint": "eslint frontend/src frontend/vite.config.ts --max-warnings=0",
+    "format": "prettier --write \"frontend/src/**/*.{ts,vue}\" \"frontend/*.ts\" \"*.{json,md,mjs,yml,yaml}\" \".github/workflows/*.{yml,yaml}\" \"docs/**/*.md\"",
+    "format:check": "prettier --check \"frontend/src/**/*.{ts,vue}\" \"frontend/*.ts\" \"*.{json,md,mjs,yml,yaml}\" \".github/workflows/*.{yml,yaml}\" \"docs/**/*.md\"",
+    "test": "vitest run --pool threads --environment jsdom --globals --dir frontend/src"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "pinia": "^2.3.1",
+    "puppeteer-core": "^24.40.0",
+    "vue": "^3.4.21"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@vitejs/plugin-vue": "^5.1.4",
+    "eslint": "^10.2.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-vue": "^10.8.0",
+    "globals": "^17.4.0",
+    "jsdom": "^29.0.2",
+    "prettier": "^3.8.1",
+    "typescript": "^5.6.3",
+    "typescript-eslint": "^8.58.1",
+    "vite": "^5.4.19",
+    "vitest": "^4.1.4",
+    "vue-eslint-parser": "^10.4.0",
+    "vue-tsc": "^2.1.10"
+  }
+}
